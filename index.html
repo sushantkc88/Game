@@ -397,6 +397,15 @@ dialog {
 #cube .core{position:absolute;inset:1px;border-radius:9px;background:#ecd4ad}
 #tray.rolling #throw{z-index:2}
 @media(max-width:820px){#tray{margin:8px 0;padding:4px 10px;min-height:92px}#tray #status{font-size:14px}}
+#voice{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;margin:14px 0 0;font-size:14px}
+#voice button{padding:10px 13px;width:auto}
+#voiceStatus{color:#ffda76}
+#voiceStatus:empty{display:none}
+#board .playable{touch-action:manipulation;cursor:pointer;outline:none;filter:none}
+#board .playable .halo{fill:none;stroke:#fff;stroke-width:5;filter:drop-shadow(0 1px 3px #093e35);animation:glow 1s ease-in-out infinite alternate}
+#board .playable:focus .halo{stroke:#fff228}
+@keyframes glow{to{stroke-width:9;stroke:#ffe342}}
+@media(prefers-reduced-motion:reduce){#board .playable .halo{animation:none}}
 </style>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icon.png" />
@@ -447,13 +456,13 @@ dialog {
         <div id="tray"><button disabled hidden id="throw" aria-label="Roll dice"><span id="cube" aria-hidden="true"></span></button><p id="status" aria-live="polite"></p></div>
         <div id="moves"></div>
         <button class="gold" id="action"></button
-        ><button id="leave">Leave screen</button>
+        ><div id="voice"><button id="joinVoice">Join voice</button><span role="status" id="voiceStatus"></span><button hidden id="muteVoice">Mute</button><button hidden id="hearVoice">Enable audio</button><button hidden id="leaveVoice">Leave voice</button></div><button id="leave">Leave screen</button>
       </div>
       <p id="error" role="alert"></p>
     </aside>
   </main>
   <dialog>
-    <h2>How to play</h2>
+    <h2>How to play</h2><p>Voice is optional. Tap Join voice and allow the microphone. Everyone who joins voice can hear you. Use Mute or Leave voice at any time. Switching apps stops voice. Direct connections can reveal your network address to other players.</p>
     <p>
       The host opens their private file and keeps the app open and shares a
       six-digit code. Enter it and tell the host your request number. Once
@@ -463,7 +472,7 @@ dialog {
       <h3>Ludo</h3>
       <p>
         Roll six to bring a piece out or move one already in play. Tap a glowing
-        piece or its number. Go clockwise, then follow your colour into the
+        piece on the board. Go clockwise, then follow your colour into the
         centre.
       </p>
       <p>
@@ -844,11 +853,19 @@ function ludoBoard(g, legal = []) {
       groups.get(pos).push({ seat, k, on: i === g.turn && legal.includes(k) });
     }),
   );
+  let targets=""
   for (const [pos, pieces] of groups) {
     const [x, y] = pos.split(",").map(Number),
       n = pieces.length,
       w = Math.ceil(Math.sqrt(n)),
       scale = n === 1 ? 1 : 0.97 / w;
+    const choice=pieces.find(p=>p.on)
+    if(choice){
+      const distance=g.p[g.turn][choice.k]
+      const desc=distance<0?"Bring piece out of base":"Move forward "+g.die+" from step "+distance
+      const radius=distance<0?44:30
+      targets+='<g role="button" tabindex="0" class="playable" data-piece="'+choice.k+'" aria-label="'+desc+'" transform="translate('+(x*60+30)+' '+(y*60+30)+')"><circle class="halo" r="28"/><rect x="-'+radius+'" y="-'+radius+'" width="'+2*radius+'" height="'+2*radius+'" fill="transparent" pointer-events="all"/></g>'
+    }
     pieces.forEach(({ seat, k, on }, a) => {
       const u = x * 60 + 30 + ((a % w) - (w - 1) / 2) * 60 * scale,
         v =
@@ -857,7 +874,7 @@ function ludoBoard(g, legal = []) {
           (Math.floor(a / w) - (Math.ceil(n / w) - 1) / 2) * 60 * scale;
       svg +=
         "<g " +
-        (on ? 'class="playable" data-piece="' + k + '"' : "") +
+
         ' transform="translate(' +
         u +
         " " +
@@ -872,14 +889,10 @@ function ludoBoard(g, legal = []) {
         (on ? 6 : 2) +
         '"/><circle r="24" fill="url(#gem' +
         seat +
-        ')"/><text y="10" font-family="Arial" font-size="29" font-weight="bold" fill="' +
-        (seat === 1 ? "#382503" : "white") +
-        '" text-anchor="middle">' +
-        (k + 1) +
-        "</text></g>";
+        ')"/><circle r="16" fill="none" stroke="#000" stroke-opacity=".22" stroke-width="2"/><ellipse cx="-5" cy="-8" rx="9" ry="5" fill="#fff" opacity=".34"/></g>';
     });
   }
-  return svg + "</svg>";
+  return svg + targets + "</svg>";
 }
 function showLudo() {
   const { g, n, me } = state,
@@ -890,7 +903,11 @@ function showLudo() {
   board.innerHTML = ludoBoard(view, legal);
   board
     .querySelectorAll("[data-piece]")
-    .forEach((p) => (p.onclick = () => sync("move", +p.dataset.piece)));
+    .forEach(p=>{
+ const move=()=>{if(state.g===g&&!busy)sync("move",+p.dataset.piece)}
+ p.onclick=move
+ p.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();move()}}
+ });
   const label = (i) => labels[view.seats[i]];
   el("menu").hidden = true;
   el("play").hidden = false;
@@ -924,7 +941,7 @@ function showLudo() {
             ". "
           : "") +
         (legal.length
-          ? "Choose a numbered piece."
+          ? "Tap a glowing piece on the board."
           : mine
             ? "Your turn."
             : label(g.turn) + "’s turn.");
@@ -938,13 +955,6 @@ function showLudo() {
         ? "Waiting for " + label(g.turn)
         : "Roll dice";
   el("moves").replaceChildren();
-  for (const k of legal) {
-    const b = document.createElement("button");
-    b.textContent = String(k + 1);
-    b.setAttribute("aria-label", "Move piece " + (k + 1));
-    b.onclick = () => sync("move", k);
-    el("moves").append(b);
-  }
 }
 
 ;
@@ -1038,7 +1048,12 @@ function action(m, key) {
     if (op === "move" && r.g && r.mode === "ludo")
       dirty = ludoMove(r.g, me, target);
   }
-  if (r.locked || r.ids.length === 4 || now >= r.until) r.requests = [];
+  if(me>=0){
+  r.voices??={}
+  const addr=typeof m.voice==="string"&&/^vc-[a-f0-9]{36}$/.test(m.voice)?m.voice:""
+  if((r.voices[key]||"")!==addr){r.voices[key]=addr;dirty=true}
+ }
+ if (r.locked || r.ids.length === 4 || now >= r.until) r.requests = [];
   if (dirty) r.rev++;
   if (me < 0)
     return {
@@ -1050,7 +1065,7 @@ function action(m, key) {
     code,
     rev: r.rev,
     n: r.ids.length,
-    live: r.ids.map((_, i) => i),
+    voice:r.voices?.[key]?r.ids.map(k=>r.voices[k]||""):[],live: r.ids.map((_, i) => i),
     me,
     mode: r.mode || "snakes",
     g: JSON.parse(JSON.stringify(r.g)),
@@ -1359,8 +1374,8 @@ async function sync(op, target) {
   if (sending || busy || (op === "poll" && document.hidden)) return;
   sending = op;
   try {
-    const m = await api({ id, op, code, mode, target, rev: state?.rev });
-    if (m.error) {
+    const m = await api({ id, op, code, mode, target, voice:voiceID, rev: state?.rev });
+    if (m.error) {leaveVoice();
       clearInterval(timer);
       sessionStorage.removeItem("canopyRoom");
       err.textContent = m.error;
@@ -1373,7 +1388,7 @@ async function sync(op, target) {
       choose(mode);
       return;
     }
-    if (m.ended) return reset();
+    if(m.ended){leaveVoice();return reset()}
     err.textContent = "";
     if (m.mode !== mode) choose(m.mode);
     code = m.code;
@@ -1390,7 +1405,7 @@ async function sync(op, target) {
         " · Tell the host this number and wait for approval.";
       return;
     }
-    if (state?.rev === m.rev) {
+    roster(m);if (state?.rev === m.rev) {
       if (
         m.me === 0 &&
         m.until < Date.now() &&
@@ -1430,6 +1445,98 @@ el("help").onclick = () => $("dialog").showModal();
 el("ok").onclick = () => $("dialog").close();
 
 ;
+// Microphone and signalling are created only on an explicit Join voice tap.
+let voicePeer=null,voiceStream=null,voiceEpoch=0,voiceID="",voiceLease,voiceTimeout
+const calls=new Map()
+let participants=[]
+function voiceStatus(text){
+ el("voiceStatus").textContent=text??(voiceStream?(voiceStream.getAudioTracks()[0]?.enabled?"Mic on":"Muted")+" · "+Array.from(calls.values()).filter(c=>c.connected).length+" connected":"")
+}
+function forgetCall(c){
+ if(calls.get(c.peer)!==c)return
+ calls.delete(c.peer);clearTimeout(c.timeout)
+ if(c.audio){c.audio.srcObject=null;c.audio.remove()}
+ c.close();voiceStatus()
+}
+function leaveVoice(note=""){
+ voiceEpoch++;voiceID="";participants=[]
+ clearTimeout(voiceLease);clearTimeout(voiceTimeout)
+ voiceStream?.getTracks().forEach(t=>t.stop());voiceStream=null
+ for(const c of calls.values())forgetCall(c)
+ const p=voicePeer;voicePeer=null;p?.destroy()
+ el("joinVoice").hidden=false
+ el("muteVoice").hidden=el("leaveVoice").hidden=el("hearVoice").hidden=true
+ voiceStatus(note)
+}
+function playVoice(audio){
+ audio.play().catch(()=>{if(audio.srcObject)el("hearVoice").hidden=false})
+}
+function bindVoice(c){
+ if(!c)return
+ calls.set(c.peer,c)
+ c.timeout=setTimeout(()=>forgetCall(c),11000)
+ c.on("stream",stream=>{
+ if(calls.get(c.peer)!==c||!voiceStream)return
+ clearTimeout(c.timeout)
+ if(!c.audio){
+ c.audio=document.createElement("audio")
+ c.audio.setAttribute("playsinline","");c.audio.autoplay=true;el("voice").append(c.audio)
+ }
+ c.audio.srcObject=stream;c.connected=true;playVoice(c.audio);voiceStatus()
+ })
+ c.on("error",()=>forgetCall(c));c.on("close",()=>forgetCall(c))
+}
+function roster(m){
+ if(!voiceID||!voiceStream)return
+ const list=m.voice||[]
+ participants=list
+ for(const c of calls.values())if(!list.includes(c.peer))forgetCall(c)
+ if(!list.includes(voiceID))return
+ clearTimeout(voiceLease)
+ voiceLease=setTimeout(()=>leaveVoice("Room connection lost. Join voice again."),15000)
+ for(const remote of list){
+ if(!remote||remote<=voiceID||calls.has(remote)||voicePeer.disconnected)continue
+ try{bindVoice(voicePeer.call(remote,voiceStream))}catch{}
+ }
+}
+el("joinVoice").onclick=async()=>{
+ if(!state||voicePeer||voiceStream)return
+ const epoch=++voiceEpoch
+ el("joinVoice").hidden=true;el("leaveVoice").hidden=false
+ voiceStatus("Allow microphone access to talk.")
+ try{
+ const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false})
+ if(epoch!==voiceEpoch){stream.getTracks().forEach(t=>t.stop());return}
+ voiceStream=stream
+ const track=stream.getAudioTracks()[0]
+ track.onended=()=>{if(epoch===voiceEpoch)leaveVoice("Microphone stopped.")}
+ el("muteVoice").hidden=false;el("muteVoice").textContent="Mute"
+ voiceStatus("Mic on · Connecting…")
+ const p=voicePeer=new Peer("vc-"+randomId(),{secure:true})
+ voiceTimeout=setTimeout(()=>{if(epoch===voiceEpoch)leaveVoice("Voice unavailable. Try again.")},15000)
+ p.on("open",pid=>{
+ if(epoch!==voiceEpoch)return
+ clearTimeout(voiceTimeout);voiceID=pid;voiceStatus()
+ voiceLease=setTimeout(()=>leaveVoice("Voice unavailable. Try again."),15000)
+ })
+ p.on("call",c=>{
+ if(!voiceStream||p!==voicePeer||!participants.includes(c.peer)||c.peer>=voiceID||calls.has(c.peer)){c.close();return}
+ bindVoice(c);c.answer(voiceStream)
+ })
+ p.on("error",e=>{if(p===voicePeer&&e.type!=="peer-unavailable")leaveVoice("Voice disconnected. Try again.")})
+ p.on("disconnected",()=>{if(p===voicePeer)leaveVoice("Voice disconnected. Try again.")})
+ }catch{if(epoch===voiceEpoch)leaveVoice("Check microphone permission and try again.")}
+}
+el("muteVoice").onclick=()=>{
+ const track=voiceStream?.getAudioTracks()[0]
+ if(!track)return
+ track.enabled=!track.enabled;el("muteVoice").textContent=track.enabled?"Mute":"Unmute";voiceStatus()
+}
+el("hearVoice").onclick=()=>{el("hearVoice").hidden=true;for(const c of calls.values())if(c.audio)playVoice(c.audio)}
+el("leaveVoice").onclick=()=>leaveVoice()
+window.addEventListener("pagehide",()=>leaveVoice())
+document.addEventListener("visibilitychange",()=>{if(document.hidden)leaveVoice()})
+
 let signingKey, peer, channel;
 const algorithm = { name: "ECDSA", namedCurve: "P-256" };
 const signature = { name: "ECDSA", hash: "SHA-256" };
