@@ -406,6 +406,12 @@ dialog {
 #board .playable:focus .halo{stroke:#fff228}
 @keyframes glow{to{stroke-width:9;stroke:#ffe342}}
 @media(prefers-reduced-motion:reduce){#board .playable .halo{animation:none}}
+
+#voice{position:sticky;top:0;z-index:6;max-width:720px;margin:0 auto;padding:6px 8px;background:#073b35;box-shadow:0 4px 12px #052b252b;border-radius:0 0 15px 15px}
+#voice #joinVoice,#voice #muteVoice{background:#ffcf4b;color:#173d34;font-weight:bold}
+#voice #joinVoice:disabled{opacity:1;background:#20564e;color:#f9f6dd}
+#voiceStatus{font-size:13px}
+#voice audio{display:none}
 </style>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icon.png" />
@@ -415,6 +421,7 @@ dialog {
     <b><span>⚄</span> CANOPY CLUB</b
     ><button id="help">? &nbsp; How to play</button>
   </header>
+  <div id="voice"><button id="joinVoice" disabled>🎙 Join voice</button><span role="status" id="voiceStatus">Available inside a room</span><button hidden id="muteVoice">Mute</button><button hidden id="hearVoice">Enable audio</button><button hidden id="leaveVoice">Leave voice</button></div>
   <nav id="picker" aria-label="Choose a game">
     <button id="ludo" aria-pressed="true">Ludo</button
     ><button id="snakes" aria-pressed="false">Snakes &amp; Ladders</button>
@@ -456,7 +463,7 @@ dialog {
         <div id="tray"><button disabled hidden id="throw" aria-label="Roll dice"><span id="cube" aria-hidden="true"></span></button><p id="status" aria-live="polite"></p></div>
         <div id="moves"></div>
         <button class="gold" id="action"></button
-        ><div id="voice"><button id="joinVoice">Join voice</button><span role="status" id="voiceStatus"></span><button hidden id="muteVoice">Mute</button><button hidden id="hearVoice">Enable audio</button><button hidden id="leaveVoice">Leave voice</button></div><button id="leave">Leave screen</button>
+        ><button id="leave">Leave screen</button>
       </div>
       <p id="error" role="alert"></p>
     </aside>
@@ -490,7 +497,9 @@ dialog {
       <h3>Snakes &amp; Ladders</h3>
       <p>
         Take turns rolling once. Climb from a ladder’s foot and slide from a
-        snake’s head. You can share squares.
+        snake’s head. Roll a 1 to leave Home and enter square 1.
+        If you start behind and finish on a leader’s square, that player goes Home and must roll a 1 to enter again.
+        Captures happen after snakes and ladders, never while passing through.
       </p>
       <p>Land exactly on 100 to win. If you roll too high, stay put.</p>
     </section>
@@ -541,12 +550,23 @@ function roll(g, i, d) {
     d > 6
   )
     return false;
-  const from = g.p[i],
-    land = from + d > 100 ? from : from + d,
-    to = land === from ? from : jumps[land] || land;
+  const from = g.p[i];
+  const waitingAtHome = from === 0 && d !== 1;
+  const land = waitingAtHome || from + d > 100 ? from : from + d;
+  const to = land === from ? from : jumps[land] || land;
+  const captured = [];
+  if (to > from) {
+    g.p.forEach((position, rival) => {
+      if (rival !== i && position === to) {
+        captured.push(rival);
+        g.p[rival] = 0;
+      }
+    });
+  }
   g.p[i] = to;
-  g.seq++; g.history=[...(g.history||[]),{i,d,num:g.seq}].slice(-6);
-  g.last = { i, d, from, land, to };
+  g.seq++;
+  g.history=[...(g.history||[]),{i,d,num:g.seq}].slice(-6);
+  g.last = { i, d, from, land, to, captured };
   if (to !== 100) g.turn = (i + 1) % g.p.length;
   return true;
 }
@@ -1124,6 +1144,7 @@ let code = "",
 const sleep = (t) => new Promise((r) => setTimeout(r, t));
 function place(i, n) {
   let piece = el("p" + i);
+  if (!n) {piece?.remove();return;}
   if (!piece) {
     piece = document.createElement("i");
     piece.id = "p" + i;
@@ -1153,25 +1174,25 @@ function render() {
       names[i] +
       (me === i ? " (you)" : "") +
       "<b>" +
-      (!live.includes(i) ? "Away" : (g?.p[i] ?? "Ready")) +
+      (!live.includes(i) ? "Away" : (g ? (g.p[i] || "Home") : "Ready")) +
       "</b></div>",
   ).join("");
   document.querySelectorAll(".piece").forEach((p, i) => {
-    if (!g || i >= n) p.remove();
+    if (!g || Number(p.id.slice(1)) >= n) p.remove();
   });
   if (g) g.p.forEach((n, i) => place(i, n));
   const note = last
     ? names[last.i] +
       " rolled " +
       last.d +
-      (last.from === last.land
+      (last.to === 0 ? " • Need a 1 to enter" : last.from === last.land
         ? " • Too high!"
         : last.to > last.land
           ? " • Climbed to " + last.to
           : last.to < last.land
             ? " • Slid to " + last.to
-            : " • Square " + last.to)
-    : "First to square 100 wins.";
+            : " • Square " + last.to) + (last.captured?.length ? " · " + last.captured.map(i=>names[i]).join(" & ") + " sent Home. Roll 1 to return." : "")
+    : "Roll a 1 to enter on square 1.";
   el("status").textContent = win
     ? "🏆 " + names[g.turn] + " wins!"
     : g
@@ -1193,11 +1214,12 @@ function render() {
       : "Start game"
     : !mine
       ? names[g.turn] + "’s turn"
-      : "" +
-        "  Roll dice" +
+      : (g.p[me] === 0 ? "Roll for a 1" : "Roll dice") +
         (code ? "" : " • " + names[g.turn]);
 }
 async function update(next) {
+  el("joinVoice").disabled=false;
+  if(!state)el("voiceStatus").textContent="Tap to talk";
   await showThrow(next);
   el("picker").hidden = true;
   if (next.mode === "ludo") {
@@ -1258,28 +1280,35 @@ async function animateFace(next,last,replaying){
  const end=rest(last.d)
  const previous=state?.g
  const fresh=!previous||((g.rollCount??g.seq)!==(previous.rollCount??previous.seq)||!previous.last)
- if(fresh&&!matchMedia("(prefers-reduced-motion: reduce)").matches&&cube.animate){
+ if(fresh){
  busy=true;btn.disabled=true;el("moves").replaceChildren()
  tray.classList.add("rolling")
  const who=next.mode==="ludo"?labels[g.seats[last.i]]:names[last.i]
- el("status").textContent=who+" is rolling…"
+ el("status").textContent=who==="You"?"Rolling…":who+" is rolling…"
  btn.textContent="Rolling…"
- const spin=cube.animate([
- {transform:cube.style.transform||rest(1)},
- {offset:.26,transform:"translate3d(19px,-38px,54px) rotateX(217deg) rotateY(-149deg) rotateZ(47deg)"},
- {offset:.5,transform:"translate3d(-8px,4px,4px) rotateX(370deg) rotateY(-268deg) rotateZ(85deg)"},
- {offset:.68,transform:"translate3d(-14px,-14px,20px) rotateX(485deg) rotateY(-387deg) rotateZ(28deg)"},
- {offset:.84,transform:"translateY(3px) rotateX(690deg) rotateY(-700deg) "+end},
- {offset:.93,transform:"translateY(-4px) rotateX(727deg) rotateY(-722deg) "+end},
- {transform:"translateY(0) rotateX(720deg) rotateY(-720deg) "+end}
- ],{duration:replaying?530:960,easing:"linear"})
- await Promise.race([spin.finished.catch(()=>{}),sleep(1100)])
+ throwButton.setAttribute("aria-label","Rolling")
+ const duration=2000
+ let spin
+ if(!matchMedia("(prefers-reduced-motion: reduce)").matches && cube.animate){
+ const frames=[
+ [0,0,0,0,0,0,0],[.15,18,-34,43,212,-147,44],
+ [.29,-9,4,0,435,-290,100],[.43,-19,-23,36,650,-424,170],
+ [.56,11,4,0,838,-575,222],[.68,19,-14,23,982,-710,279],
+ [.78,0,4,0,1125,-829,326],[.88,-9,-9,12,1243,-902,380],
+ [.95,5,3,0,1340,-975,420],[1,0,0,0,1440,-1060,450]
+ ].map(([offset,x,y,z,rx,ry,rz])=>({offset,transform:"translate3d("+x+"px,"+y+"px,"+z+"px) rotateX("+rx+"deg) rotateY("+ry+"deg) rotateZ("+rz+"deg)"}))
+ frames[0].transform=cube.style.transform||rest(1)
+ spin=cube.animate(frames,{duration,easing:"linear",fill:"forwards"})
+ }else cube.style.visibility="hidden"
+ await sleep(duration)
+ spin?.cancel?.()
+ cube.style.visibility="visible"
  tray.classList.remove("rolling")
  busy=false
  }
  cube.style.transform=end
  throwButton.setAttribute("aria-label","Die showing "+last.d+". Tap to roll on your turn.")
- if(fresh)el("status").textContent="Rolled "+last.d
+ if(fresh){el("status").textContent="Rolled "+last.d;await sleep(240)}
 }
 
 function reset() {
@@ -1375,7 +1404,7 @@ async function sync(op, target) {
   sending = op;
   try {
     const m = await api({ id, op, code, mode, target, voice:voiceID, rev: state?.rev });
-    if (m.error) {leaveVoice();
+    if (m.error) {leaveVoice("Available inside a room");el("joinVoice").disabled=true;
       clearInterval(timer);
       sessionStorage.removeItem("canopyRoom");
       err.textContent = m.error;
@@ -1501,6 +1530,7 @@ function roster(m){
 }
 el("joinVoice").onclick=async()=>{
  if(!state||voicePeer||voiceStream)return
+ if(typeof Peer==="undefined")return voiceStatus("Voice library unavailable. Reload the page.")
  const epoch=++voiceEpoch
  el("joinVoice").hidden=true;el("leaveVoice").hidden=false
  voiceStatus("Allow microphone access to talk.")
@@ -1525,7 +1555,7 @@ el("joinVoice").onclick=async()=>{
  })
  p.on("error",e=>{if(p===voicePeer&&e.type!=="peer-unavailable")leaveVoice("Voice disconnected. Try again.")})
  p.on("disconnected",()=>{if(p===voicePeer)leaveVoice("Voice disconnected. Try again.")})
- }catch{if(epoch===voiceEpoch)leaveVoice("Check microphone permission and try again.")}
+ }catch{if(epoch===voiceEpoch)leaveVoice("Allow microphone access in Safari website settings and retry.")}
 }
 el("muteVoice").onclick=()=>{
  const track=voiceStream?.getAudioTracks()[0]
@@ -1535,7 +1565,7 @@ el("muteVoice").onclick=()=>{
 el("hearVoice").onclick=()=>{el("hearVoice").hidden=true;for(const c of calls.values())if(c.audio)playVoice(c.audio)}
 el("leaveVoice").onclick=()=>leaveVoice()
 window.addEventListener("pagehide",()=>leaveVoice())
-document.addEventListener("visibilitychange",()=>{if(document.hidden)leaveVoice()})
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&state)leaveVoice("Tap to rejoin voice")})
 
 let signingKey, peer, channel;
 const algorithm = { name: "ECDSA", namedCurve: "P-256" };
